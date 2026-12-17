@@ -327,6 +327,9 @@ select:focus{border-color:var(--blue)}
   /* Dashboard filtros */
   #sec-dashboard > div:first-child{gap:6px}
   #sec-dashboard select{font-size:11px;padding:5px 8px}
+  #fcKpis{grid-template-columns:repeat(2,1fr)!important}
+  #fcTabla{font-size:11px}
+  #fcTabla th,#fcTabla td{padding:7px 5px!important}
 
   /* Modal */
   .modal-edit-box{padding:16px 14px;border-radius:16px 16px 0 0}
@@ -435,6 +438,7 @@ select:focus{border-color:var(--blue)}
 
 <div class="nav-tabs">
   <div class="nav-tab active" onclick="goTab('dashboard')" id="tab-dashboard">📊 Dashboard</div>
+  <div class="nav-tab" onclick="goTab('forecast')" id="tab-forecast">📈 Forecast 2027</div>
   <div class="nav-tab" onclick="goTab('calendario')" id="tab-calendario">📅 Disponibilidad</div>
   <div class="nav-tab" onclick="goTab('arriendos')" id="tab-arriendos">📋 Arriendos</div>
   <div class="nav-tab" onclick="goTab('semana')" id="tab-semana">🗓️ Trabajo Semana</div>
@@ -522,6 +526,45 @@ select:focus{border-color:var(--blue)}
   <div class="charts-row">
     <div class="chart-card"><div class="chart-title">Monto por Comuna</div><div class="chart-h-md" style="position:relative"><canvas id="cComunas"></canvas></div></div>
     <div class="chart-card"><div class="chart-title">Top equipos</div><div class="chart-h-md" style="position:relative"><canvas id="cEquipos"></canvas></div></div>
+  </div>
+</div>
+
+<!-- FORECAST 2027 -->
+<div class="section" id="sec-forecast">
+  <div style="max-width:1000px;margin:0 auto">
+
+    <!-- Encabezado -->
+    <div style="background:linear-gradient(135deg,#0071ce,#004f91);border-radius:var(--radius);padding:18px 22px;box-shadow:var(--shadow);margin-bottom:16px;color:#fff">
+      <div style="font-size:18px;font-weight:800;display:flex;align-items:center;gap:8px">📈 Plan de Arriendos 2027 · Meta $140M</div>
+      <div style="font-size:12px;opacity:.9;margin-top:4px">El control 2027 se actualiza solo con cada arriendo que subas. Al cerrar el mes, 🟢 si cumpliste la meta y 🔴 si no.</div>
+    </div>
+
+    <!-- KPIs -->
+    <div id="fcKpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px"></div>
+
+    <!-- Tabla -->
+    <div class="table-wrap" style="background:#fff;border-radius:var(--radius);box-shadow:var(--shadow);overflow-x:auto">
+      <table id="fcTabla" style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead>
+          <tr style="background:var(--blue3);color:#fff">
+            <th style="padding:10px 8px;text-align:left">Mes</th>
+            <th style="padding:10px 8px;text-align:right">Real 2026</th>
+            <th style="padding:10px 8px;text-align:right">Meta 2027</th>
+            <th style="padding:10px 8px;text-align:right">Control 2027</th>
+            <th style="padding:10px 8px;text-align:center">Eventos 27</th>
+            <th style="padding:10px 8px;text-align:right">Falta</th>
+            <th style="padding:10px 8px;text-align:center">% Avance</th>
+            <th style="padding:10px 8px;text-align:center">Estado</th>
+          </tr>
+        </thead>
+        <tbody id="fcBody"></tbody>
+        <tfoot id="fcFoot"></tfoot>
+      </table>
+    </div>
+
+    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">
+      🟢 Cumplido · 🔴 Mes cerrado sin cumplir · 🟡 Mes en curso · ⚪ Mes futuro. &nbsp;El "Control 2027" suma los arriendos con fecha 2027 (sin los cancelados). Ticket de referencia 2026: $104.806.
+    </div>
   </div>
 </div>
 
@@ -2286,6 +2329,7 @@ async function cargarArriendos(){
   try{poblarSelectoresDash();}catch(e){console.error('poblar:',e);}
   try{filtrar();}catch(e){console.error('tabla:',e);}
   renderDashboard().catch(e=>console.error('dashboard:',e));
+  try{ if(document.getElementById('sec-forecast')?.classList.contains('active')) renderForecast(); }catch(e){console.error('forecast:',e);}
   try{
     renderCalendario();
     if(CAL_DIA_SEL) mostrarInventarioDia(CAL_DIA_SEL);
@@ -4363,7 +4407,104 @@ window.goTab=function(tab){
   if(tab==='semana') activarTrabajoSemana();
   if(tab==='mensajes'){ MSG_MODO='semana'; MSG_OFFSET=0; poblarMsgPeriodos(); renderMensajes(); } // al entrar, siempre la semana en curso
   if(tab==='recontacto') renderRecontacto();
+  if(tab==='forecast') renderForecast();
 };
+
+// ===== FORECAST 2027 =====
+const FC_MESES=['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'];
+// Meta mensual 2027 (plan agresivo $140M, con Dic rebajado a $16,5M y el diferencial en Mar/Abr/Ago/Sep/Oct/Nov)
+const FC_META_2027=[6125127,5533227,9154735,10528020,13617150,11605719,8734553,15164276,14088115,14461893,14487188,16500000];
+// Control real 2026 (referencia)
+const FC_REAL_2026=[4255200,3844000,6153000,7076000,9460000,8062634,6068000,10192080,9468780,9720000,9737001,13223010];
+const FC_TICKET=104806;
+
+function fcRealPorMes(anio){
+  const real=new Array(12).fill(0), ev=new Array(12).fill(0);
+  for(const a of ARRIENDOS){
+    if(!a.fecha || a.estado==='Cancelado') continue;
+    const p=a.fecha.split('/');
+    if(p.length!==3) continue;
+    if(p[2]!==String(anio)) continue;
+    const m=parseInt(p[1],10)-1;
+    if(m<0||m>11) continue;
+    real[m]+=(a.pendiente||0);
+    ev[m]++;
+  }
+  return {real,ev};
+}
+
+function renderForecast(){
+  const {real,ev}=fcRealPorMes(2027);
+  const ahora=new Date();
+  const fmt=v=>'$'+Math.round(v||0).toLocaleString('es-CL');
+  let body='', metaTot=0, realTot=0, real26Tot=0, evTot=0, cumplidos=0, cerrados=0;
+
+  for(let m=0;m<12;m++){
+    const meta=FC_META_2027[m], r=real[m], r26=FC_REAL_2026[m];
+    metaTot+=meta; realTot+=r; real26Tot+=r26; evTot+=ev[m];
+    const pct=meta>0?(r/meta*100):0;
+    const falta=Math.max(0,meta-r);
+    // ¿terminó el mes? (1er día del mes siguiente de 2027)
+    const finMes=new Date(2027,m+1,1);
+    const inicioMes=new Date(2027,m,1);
+    const cerrado=ahora>=finMes;
+    const enCurso=ahora>=inicioMes && ahora<finMes;
+    if(cerrado) cerrados++;
+
+    let icono,texto,color;
+    if(r>=meta && meta>0){ icono='🟢'; texto='Cumplido'; color='#16a34a'; cumplidos++; }
+    else if(cerrado){ icono='🔴'; texto='No cumplido'; color='#dc2626'; }
+    else if(enCurso){ icono='🟡'; texto='En curso'; color='#ca8a04'; }
+    else { icono='⚪'; texto='Pendiente'; color='#9ca3af'; }
+
+    const pctCap=Math.min(100,pct);
+    const barColor = r>=meta ? '#16a34a' : (cerrado ? '#dc2626' : '#0071ce');
+    body+=`<tr style="border-bottom:1px solid var(--border)">
+      <td style="padding:9px 8px;font-weight:700">${FC_MESES[m]}</td>
+      <td style="padding:9px 8px;text-align:right;color:var(--text3)">${fmt(r26)}</td>
+      <td style="padding:9px 8px;text-align:right;font-weight:700">${fmt(meta)}</td>
+      <td style="padding:9px 8px;text-align:right;font-weight:800;color:${r>0?'var(--blue3)':'var(--text3)'}">${fmt(r)}</td>
+      <td style="padding:9px 8px;text-align:center">${ev[m]||'·'}</td>
+      <td style="padding:9px 8px;text-align:right;color:${falta>0?'var(--text2)':'#16a34a'}">${falta>0?fmt(falta):'—'}</td>
+      <td style="padding:9px 8px;min-width:120px">
+        <div style="display:flex;align-items:center;gap:6px">
+          <div style="flex:1;height:7px;background:#eef2f6;border-radius:4px;overflow:hidden"><div style="height:100%;width:${pctCap}%;background:${barColor}"></div></div>
+          <span style="font-size:11px;font-weight:700;color:${color};min-width:38px;text-align:right">${pct.toFixed(0)}%</span>
+        </div>
+      </td>
+      <td style="padding:9px 8px;text-align:center;white-space:nowrap"><span style="font-size:15px">${icono}</span><div style="font-size:9px;color:${color};font-weight:700">${texto}</div></td>
+    </tr>`;
+  }
+
+  document.getElementById('fcBody').innerHTML=body;
+
+  const pctTot=metaTot>0?(realTot/metaTot*100):0;
+  document.getElementById('fcFoot').innerHTML=`<tr style="background:#f1f5f9;border-top:2px solid var(--blue3);font-weight:800">
+    <td style="padding:11px 8px">TOTAL</td>
+    <td style="padding:11px 8px;text-align:right;color:var(--text3)">${fmt(real26Tot)}</td>
+    <td style="padding:11px 8px;text-align:right">${fmt(metaTot)}</td>
+    <td style="padding:11px 8px;text-align:right;color:var(--blue3)">${fmt(realTot)}</td>
+    <td style="padding:11px 8px;text-align:center">${evTot}</td>
+    <td style="padding:11px 8px;text-align:right">${fmt(Math.max(0,metaTot-realTot))}</td>
+    <td style="padding:11px 8px;text-align:center">${pctTot.toFixed(1)}%</td>
+    <td style="padding:11px 8px;text-align:center">${cumplidos}/12 🟢</td>
+  </tr>`;
+
+  // KPIs: meta anual, control acumulado, % avance, meses cumplidos
+  const evNecAnual=Math.round(metaTot/FC_TICKET);
+  const k=[
+    ['Meta anual 2027', fmt(metaTot), 'var(--blue)'],
+    ['Control 2027', fmt(realTot), 'var(--blue3)'],
+    ['% Avance anual', pctTot.toFixed(1)+'%', pctTot>=100?'#16a34a':'var(--orange)'],
+    ['Meses cumplidos', cumplidos+' / 12', '#16a34a']
+  ];
+  document.getElementById('fcKpis').innerHTML=k.map(([t,v,c])=>`
+    <div style="background:#fff;border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);border-left:4px solid ${c}">
+      <div style="font-size:11px;color:var(--text3);font-weight:600">${t}</div>
+      <div style="font-size:18px;font-weight:800;color:${c};margin-top:3px">${v}</div>
+    </div>`).join('');
+}
+window.renderForecast=renderForecast;
 
 // ===== TRABAJO SEMANA =====
 // La bandera MODO_TRABAJO_SEMANA está declarada arriba (con las demás variables globales).
